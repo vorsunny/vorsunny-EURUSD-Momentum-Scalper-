@@ -13,6 +13,7 @@ InpMinimumTicksPerMinute=10
 InpMaximumWindowRangePips=8.0
 InpMaximumSingleTickJumpPips=5.0
 InpStaleQuoteSeconds=3
+InpMaximumTickGapSeconds=120
 InpSessionFilterEnabled=false
 InpSessionStartHour=0
 InpSessionStartMinute=0
