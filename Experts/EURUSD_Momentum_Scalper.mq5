@@ -24,6 +24,7 @@ input int      InpMinimumTicksPerMinute=10;
 input double   InpMaximumWindowRangePips=8.0;
 input double   InpMaximumSingleTickJumpPips=5.0;
 input int      InpStaleQuoteSeconds=3;
+input int      InpMaximumTickGapSeconds=120;
 input bool     InpSessionFilterEnabled=false;
 input int      InpSessionStartHour=0;
 input int      InpSessionStartMinute=0;
@@ -60,6 +61,7 @@ void BuildConfig(void)
    g_cfg.daily_loss_percent=InpMaximumDailyLossPercent; g_cfg.max_positions=InpMaximumSimultaneousPositions;
    g_cfg.max_trades_day=InpMaximumTradesPerDay; g_cfg.min_ticks_per_minute=InpMinimumTicksPerMinute;
    g_cfg.max_window_range_pips=InpMaximumWindowRangePips; g_cfg.max_jump_pips=InpMaximumSingleTickJumpPips;
+   g_cfg.max_tick_gap_seconds=InpMaximumTickGapSeconds;
    g_cfg.stale_quote_seconds=InpStaleQuoteSeconds; g_cfg.session_filter_enabled=InpSessionFilterEnabled;
    g_cfg.session_start_hour=InpSessionStartHour; g_cfg.session_start_minute=InpSessionStartMinute;
    g_cfg.session_end_hour=InpSessionEndHour; g_cfg.session_end_minute=InpSessionEndMinute;
@@ -126,7 +128,7 @@ int OnInit(void)
       g_cfg.max_positions<1 || g_cfg.max_positions>10 || g_cfg.max_trades_day<1 || g_cfg.stale_quote_seconds<1 ||
       g_cfg.momentum_pips<=0 || g_cfg.max_spread_pips<0 || g_cfg.cooldown_seconds<0 ||
       g_cfg.max_hold_seconds<0 || g_cfg.min_ticks_per_minute<0 || g_cfg.min_ticks_per_minute>512 ||
-      g_cfg.max_window_range_pips<0 || g_cfg.max_jump_pips<0 || g_cfg.retry_count<0 || g_cfg.retry_count>3 ||
+      g_cfg.max_window_range_pips<0 || g_cfg.max_jump_pips<0 || g_cfg.max_tick_gap_seconds<0 || g_cfg.retry_count<0 || g_cfg.retry_count>3 ||
       g_cfg.max_deviation_points<0 || g_cfg.log_level<0 || g_cfg.log_level>2 ||
       g_cfg.break_even_trigger_pips<0 || g_cfg.trailing_distance_pips<0 ||
       g_cfg.session_start_hour<0 || g_cfg.session_start_hour>23 ||
@@ -135,7 +137,7 @@ int OnInit(void)
      { g_log.Write(0,"INIT_REJECT","one or more inputs are outside supported safe ranges"); return INIT_PARAMETERS_INCORRECT; }
    g_pip=PipSize(symbol);
    if(g_pip<=0 || !SymbolSelect(symbol,true)) { g_log.Write(0,"INIT_REJECT","symbol properties unavailable"); return INIT_FAILED; }
-   if(!g_signal.Init(g_cfg.tick_window,g_cfg.momentum_pips,g_pip,g_cfg.max_window_range_pips,g_cfg.max_jump_pips,g_cfg.min_ticks_per_minute))
+   if(!g_signal.Init(g_cfg.tick_window,g_cfg.momentum_pips,g_pip,g_cfg.max_window_range_pips,g_cfg.max_jump_pips,g_cfg.min_ticks_per_minute,g_cfg.max_tick_gap_seconds))
      { g_log.Write(0,"INIT_REJECT","signal engine configuration invalid"); return INIT_PARAMETERS_INCORRECT; }
    if(!g_risk.Init(symbol,g_cfg.magic,g_cfg.daily_loss_percent,g_log))
      { g_log.Write(0,"INIT_REJECT","daily risk state could not be restored or persisted"); return INIT_FAILED; }
@@ -167,11 +169,8 @@ void OnTick(void)
    if(!SymbolInfoTick(_Symbol,tick) || tick.bid<=0 || tick.ask<=0 || tick.ask<tick.bid)
      { g_log.Write(2,"FILTER","invalid quote"); return; }
    datetime now=TimeTradeServer();
-   if(tick.time<=0 || now-tick.time>g_cfg.stale_quote_seconds || tick.time-now>2)
+   if(!MSFreshQuote(tick.time,now,g_cfg.stale_quote_seconds))
      { g_log.Write(2,"FILTER","stale or future quote"); return; }
-   double spread=(tick.ask-tick.bid)/g_pip;
-   if(g_cfg.max_spread_pips>0 && spread>g_cfg.max_spread_pips)
-     { g_log.Write(2,"FILTER",StringFormat("spread=%.2f pips limit=%.2f",spread,g_cfg.max_spread_pips)); return; }
    if(!SessionAllowed(now)) { g_log.Write(2,"FILTER","outside configured broker-server session"); return; }
 
    MSSignal signal; string signal_reason;
@@ -197,7 +196,7 @@ void OnTick(void)
    if(!GlobalVariableSet(g_cooldown_key,(double)now))
      { g_log.Write(0,"ENTRY_REJECT","could not persist cooldown state; refusing to submit order"); return; }
    GlobalVariablesFlush();
-   g_execution.Enter(signal.direction,volume,g_cfg.stop_pips,g_cfg.target_pips,g_pip,estimated_risk,g_cfg.max_positions);
+   g_execution.Enter(signal.direction,volume,g_cfg.stop_pips,g_cfg.target_pips,g_pip,estimated_risk,g_cfg.max_positions,g_cfg.max_spread_pips,g_cfg.stale_quote_seconds);
   }
 
 void OnTradeTransaction(const MqlTradeTransaction &trans,const MqlTradeRequest &request,const MqlTradeResult &result)

@@ -12,11 +12,12 @@ The signal latch suppresses repeated signals in the same momentum episode when a
 
 ## Filters
 
-- Maximum spread: default 1 pip; zero disables the spread ceiling.
+- Maximum spread: default 1 pip. Wider quotes are excluded from the signal window. The EA checks the spread again before each order attempt. Set zero to disable the ceiling.
 - Minimum activity: default 10 accepted ticks in the last 60 seconds.
 - Short-term range: reject when the latest N mid-price range exceeds 8 pips; zero disables it.
-- Single-tick jump: reject the quote when its mid-price differs from the preceding accepted quote by more than 5 pips; zero disables it.
-- Stale/future quote: default maximum age 3 seconds, with a 2-second future-time tolerance.
+- Single-tick jump: a move over 5 pips from the previous accepted quote clears the window and discards the jumping quote. Set zero to disable jump filtering.
+- Feed gaps: a gap over 120 seconds between accepted quotes clears the window. The first valid quote after the gap starts a new window. A backwards timestamp also resets the window. Set `InpMaximumTickGapSeconds` to zero to disable the elapsed-gap limit.
+- Stale/future quote: default maximum age 3 seconds, with a 2-second future-time tolerance. Both are checked when sampling and on each order attempt.
 - Session: disabled by default. When enabled, start/end use broker server time; an overnight range is supported. Equal start/end means all day.
 - Trading permissions and symbol mode: checked immediately before submission.
 

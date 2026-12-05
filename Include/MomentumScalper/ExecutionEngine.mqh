@@ -71,7 +71,7 @@ public:
         { ulong ticket=PositionGetTicket(i); if(ticket>0 && PositionGetString(POSITION_SYMBOL)==m_symbol) return true; }
       return false;
      }
-   bool Enter(const int direction,const double volume,const double stop_pips,const double target_pips,const double pip,const double estimated_risk,const int maximum_positions)
+   bool Enter(const int direction,const double volume,const double stop_pips,const double target_pips,const double pip,const double estimated_risk,const int maximum_positions,const double max_spread,const int stale_seconds)
      {
       string reason;
       if(m_pending) { m_log.Write(1,"ENTRY_REJECT","execution already pending"); return false; }
@@ -85,6 +85,12 @@ public:
         {
          MqlTick tick; if(!SymbolInfoTick(m_symbol,tick) || tick.bid<=0 || tick.ask<=0 || tick.ask<tick.bid)
            { m_log.Write(0,"ENTRY_REJECT","invalid quote at submission"); return false; }
+         datetime now=TimeTradeServer();
+         if(!MSFreshQuote(tick.time,now,stale_seconds))
+           { m_log.Write(0,"ENTRY_REJECT","stale or future quote at submission"); return false; }
+         double spread=MSPips(tick.ask-tick.bid,pip);
+         if(max_spread>0 && spread>max_spread)
+           { m_log.Write(0,"ENTRY_REJECT",StringFormat("spread at submission=%.2f pips limit=%.2f",spread,max_spread)); return false; }
          double point=SymbolInfoDouble(m_symbol,SYMBOL_POINT);
          int digits=(int)SymbolInfoInteger(m_symbol,SYMBOL_DIGITS);
          int min_distance=(int)MathMax(SymbolInfoInteger(m_symbol,SYMBOL_TRADE_STOPS_LEVEL),SymbolInfoInteger(m_symbol,SYMBOL_TRADE_FREEZE_LEVEL));

@@ -7,6 +7,12 @@ double MSPipFromPoint(const int digits,const double point)
    return ((digits==3 || digits==5) ? point*10.0 : point);
   }
 
+double MSPips(const double price_difference,const double pip)
+  { return NormalizeDouble(price_difference/pip,8); }
+
+bool MSFreshQuote(const datetime stamp,const datetime now,const int stale_seconds)
+  { return stamp>0 && now>0 && now-stamp<=stale_seconds && stamp-now<=2; }
+
 double MSFloorVolume(const double raw,const double step,const double minimum,const double maximum)
   {
    if(raw<=0 || step<=0 || minimum<=0 || maximum<minimum) return 0.0;
@@ -63,6 +69,7 @@ struct MSConfig
    int      session_end_minute;
    int      stale_quote_seconds;
    double   max_jump_pips;
+   int      max_tick_gap_seconds;
    int      max_deviation_points;
    int      retry_count;
    bool     close_on_daily_loss;

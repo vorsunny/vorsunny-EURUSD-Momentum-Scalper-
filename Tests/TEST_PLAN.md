@@ -12,9 +12,10 @@
 | Compilation | Compile EA and unit script on target terminal build | No errors; investigate every warning |
 | Invalid quotes | Feed/no quote or test with invalid symbol data | No entry; diagnostic rejection |
 | Stale quotes | Disconnect feed or use stale-tick fixture | Entry gate rejects stale quote; timer still manages an existing position when prices return |
-| Spread | Set max spread below observed spread | No entry while above limit |
+| Spread | Set max spread below observed spread, then test a requote that widens past the ceiling | Wide quotes stay out of the window; order attempts stop when the submission quote exceeds the limit |
 | Tick activity | Set high minimum tick rate in quiet period | No entry until rate qualifies |
-| Volatility/jump | Simulate/locate high-range period and abnormal tick | Signal rejected by the relevant filter |
+| Volatility/jump | Simulate high range and a price jump that persists | Wide range blocks signals; a jump discards the incoming quote and rewarms at the new price |
+| Feed gap | Replay quotes before and after the configured gap limit or a backwards timestamp | A reset requires a full new window before another signal |
 | Session | Enable a narrow server-time session and test inside/outside/overnight | Only configured broker-time interval allows entry |
 | Volume sizing | Test risk that maps below min lot, on a step boundary, and above max | Reject below min; round down; cap at max; calculated risk never exceeds budget |
 | Daily limits | Create realized loss and open floating loss in Tester | Both contribute; new entry locks at threshold |
