@@ -11,7 +11,7 @@ private:
    double m_day_start_equity;
    int m_day_id;
    bool m_locked;
-   bool m_history_ok;
+   bool m_state_saved;
    MSLogger *m_log;
 
    datetime DayStart(const datetime when) const
@@ -20,51 +20,58 @@ private:
      { return MSBrokerDayId(when); }
    bool Save(void)
      {
-      bool ok=true;
-      if(!GlobalVariableSet(m_key+"_day",(double)m_day_id)) ok=false;
-      if(!GlobalVariableSet(m_key+"_equity",m_day_start_equity)) ok=false;
-      if(!GlobalVariableSet(m_key+"_lock",(m_locked ? 1.0 : 0.0))) ok=false;
-      if(ok) GlobalVariablesFlush();
-      return ok;
+      if(!MathIsValidNumber(m_day_start_equity) || m_day_start_equity<=0) return false;
+      // Publish the new day only after writing its baseline and lock.
+      if(!GlobalVariableSet(m_key+"_equity",m_day_start_equity) ||
+         !GlobalVariableSet(m_key+"_lock",(m_locked ? 1.0 : 0.0)) ||
+         !GlobalVariableSet(m_key+"_day",(double)m_day_id)) return false;
+      GlobalVariablesFlush();
+      return true;
      }
 
 public:
-   MSRiskManager(void) { m_key=""; m_symbol=""; m_magic=0; m_daily_limit_pct=1.0; m_day_start_equity=0; m_day_id=0; m_locked=false; m_history_ok=true; m_log=NULL; }
+   MSRiskManager(void) { m_key=""; m_symbol=""; m_magic=0; m_daily_limit_pct=1.0; m_day_start_equity=0; m_day_id=0; m_locked=false; m_state_saved=false; m_log=NULL; }
    bool Init(const string symbol,const ulong magic,const double daily_limit_pct,MSLogger &logger)
      {
-      m_symbol=symbol; m_magic=magic; m_daily_limit_pct=daily_limit_pct; m_history_ok=true; m_log=GetPointer(logger);
+      m_symbol=symbol; m_magic=magic; m_daily_limit_pct=daily_limit_pct; m_log=GetPointer(logger);
       m_key="MS_"+IntegerToString((long)AccountInfoInteger(ACCOUNT_LOGIN))+"_"+IntegerToString((long)magic)+"_"+StringSubstr(symbol,0,16);
       StringReplace(m_key,".","_"); StringReplace(m_key,"-","_");
-      datetime now=TimeTradeServer(); int day=DayId(now);
-      if(GlobalVariableCheck(m_key+"_day") && (int)GlobalVariableGet(m_key+"_day")==day)
+      datetime now=TimeTradeServer();
+      if(now<=0) return false;
+      int day=DayId(now);
+      double saved_day=0.0;
+      if(GlobalVariableCheck(m_key+"_day") && !GlobalVariableGet(m_key+"_day",saved_day)) return false;
+      if(saved_day==day)
         {
-         if(!GlobalVariableCheck(m_key+"_equity") || !GlobalVariableCheck(m_key+"_lock")) return false;
-         m_day_id=day; m_day_start_equity=GlobalVariableGet(m_key+"_equity");
-         m_locked=(GlobalVariableGet(m_key+"_lock")>0.5);
-         if(m_day_start_equity<=0) return false;
+         double saved_lock;
+         if(!GlobalVariableGet(m_key+"_equity",m_day_start_equity) ||
+            !GlobalVariableGet(m_key+"_lock",saved_lock)) return false;
+         if(!MathIsValidNumber(m_day_start_equity) || m_day_start_equity<=0 ||
+            (saved_lock!=0.0 && saved_lock!=1.0)) return false;
+         m_day_id=day; m_locked=(saved_lock==1.0); m_state_saved=true;
         }
       else
         {
          m_day_id=day; m_day_start_equity=AccountInfoDouble(ACCOUNT_EQUITY); m_locked=false;
-         if(m_day_start_equity<=0 || !Save()) return false;
+         m_state_saved=Save();
         }
-      return true;
+      return m_state_saved;
      }
-   void RefreshDay(void)
+
+private:
+   void RefreshDay(const datetime now)
      {
-      datetime now=TimeTradeServer(); int day=DayId(now);
+      int day=DayId(now);
       if(day!=m_day_id)
         {
          m_day_id=day; m_day_start_equity=AccountInfoDouble(ACCOUNT_EQUITY); m_locked=false;
-         if(m_day_start_equity<=0 || !Save()) m_history_ok=false;
+         m_state_saved=false;
          m_log.Write(1,"RISK_RESET",StringFormat("broker_day=%d start_equity=%.2f",m_day_id,m_day_start_equity));
         }
+      if(!m_state_saved) m_state_saved=Save();
      }
    double DailyPnL(void)
      {
-      RefreshDay(); datetime from=DayStart(TimeTradeServer());
-      if(!HistorySelect(from,TimeTradeServer())) { m_history_ok=false; return 0.0; }
-      m_history_ok=true;
       double pnl=0.0; int total=HistoryDealsTotal();
       for(int i=0;i<total;i++)
         {
@@ -83,11 +90,10 @@ public:
         }
       return pnl;
      }
-   int TradesToday(void)
+   // Returns -1 if an entry order could not be identified.
+   int TradesToday(const int max_trades)
      {
-      RefreshDay(); datetime from=DayStart(TimeTradeServer());
-      if(!HistorySelect(from,TimeTradeServer())) { m_history_ok=false; return 0; }
-      m_history_ok=true;
+      ulong orders[];
       int count=0; int total=HistoryDealsTotal();
       for(int i=0;i<total;i++)
         {
@@ -96,27 +102,45 @@ public:
          if(HistoryDealGetString(ticket,DEAL_SYMBOL)!=m_symbol) continue;
          ENUM_DEAL_TYPE type=(ENUM_DEAL_TYPE)HistoryDealGetInteger(ticket,DEAL_TYPE);
          ENUM_DEAL_ENTRY entry=(ENUM_DEAL_ENTRY)HistoryDealGetInteger(ticket,DEAL_ENTRY);
-         if((type==DEAL_TYPE_BUY || type==DEAL_TYPE_SELL) && (entry==DEAL_ENTRY_IN || entry==DEAL_ENTRY_INOUT)) count++;
+         if((type!=DEAL_TYPE_BUY && type!=DEAL_TYPE_SELL) || (entry!=DEAL_ENTRY_IN && entry!=DEAL_ENTRY_INOUT)) continue;
+         long order;
+         if(!HistoryDealGetInteger(ticket,DEAL_ORDER,order) || order==0) return -1;
+         bool counted=false;
+         for(int j=0;j<count;j++)
+            if(orders[j]==(ulong)order) { counted=true; break; }
+         if(counted) continue;
+         if(count+1>=max_trades) return max_trades;
+         if(ArrayResize(orders,count+1,32)!=count+1) return -1;
+         orders[count++]=(ulong)order;
         }
       return count;
      }
+public:
    bool CanTrade(const int max_trades,double &pnl,string &reason)
      {
-      RefreshDay(); pnl=DailyPnL();
-      if(!m_history_ok) { reason="broker history unavailable; entries disabled"; return false; }
+      pnl=0.0;
+      datetime now=TimeTradeServer();
+      if(now<=0) { reason="broker time unavailable; entries disabled"; return false; }
+      RefreshDay(now);
+      if(!HistorySelect(DayStart(now),now)) { reason="broker history unavailable; entries disabled"; return false; }
+      pnl=DailyPnL();
       if(m_locked) { reason="daily loss circuit breaker locked"; return false; }
       double limit=m_day_start_equity*m_daily_limit_pct/100.0;
       if(MSDailyLossBreached(pnl,limit))
         {
          m_locked=true;
-         if(!Save()) m_history_ok=false;
+         m_state_saved=Save();
          reason="daily loss limit breached";
-         m_log.Write(0,"RISK_LOCK",StringFormat("daily_pnl=%.2f limit=%.2f state_saved=%s",pnl,limit,(m_history_ok?"true":"false")));
+         m_log.Write(0,"RISK_LOCK",StringFormat("daily_pnl=%.2f limit=%.2f state_saved=%s",pnl,limit,(m_state_saved?"true":"false")));
          return false;
         }
-      int trades=TradesToday();
-      if(!m_history_ok) { reason="broker trade history unavailable; entries disabled"; return false; }
-      if(max_trades>0 && trades>=max_trades) { reason="maximum trades per broker day"; return false; }
+      if(!m_state_saved) { reason="daily risk state could not be saved; entries disabled"; return false; }
+      if(max_trades>0)
+        {
+         int trades=TradesToday(max_trades);
+         if(trades<0) { reason="broker entry count unavailable; entries disabled"; return false; }
+         if(trades>=max_trades) { reason="maximum trades per broker day"; return false; }
+        }
       reason=""; return true;
      }
    bool IsLocked(void) const { return m_locked; }

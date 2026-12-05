@@ -19,12 +19,14 @@
 | Volume sizing | Test risk that maps below min lot, on a step boundary, and above max | Reject below min; round down; cap at max; calculated risk never exceeds budget |
 | Daily limits | Create realized loss and open floating loss in Tester | Both contribute; new entry locks at threshold |
 | Daily reset | Test across broker midnight and restart EA | Day state resets once; same-day lock/baseline survive restart |
+| Daily state write failure | Inject a terminal Global Variable write failure at rollover, then restore writes | A valid history read cannot reopen entries during the failure; recovery persists the original rollover baseline |
+| Loss lock write failure | Inject a lock write failure at the loss threshold, then restore writes and restart the EA | Entries remain blocked while writes fail and the lock survives restart after a successful retry |
 | Deposits/withdrawals | Add balance operations in a controlled account history | Cash deal is excluded from trading P&L sum; next-day baseline uses current equity |
 | Cooldown/duplicate | Sustained threshold momentum; close/restart inside cooldown | No duplicate while position/order pending or cooldown active |
 | Position cap | Attempt multiple entry signals | No more than configured cap; default is one |
 | Restart recovery | Restart with a same-day lock/cooldown and inspect Global Variables/history | Lock and cooldown state restored; history recomputes daily entries/P&L |
 | Broker rejection | Use invalid stop distance or unsupported conditions | Reject before submission or log server retcode; no stop removal workaround |
-| Partial fills | Use broker/tester conditions that produce partial execution | Log partial result and transaction; do not issue duplicate entry |
+| Partial fills | Use broker/tester conditions that produce partial execution, then restart | Log partial result and transaction; all same-day entry fills for one order consume one slot in the daily cap |
 | Requote/price change | Use execution-delay/slippage test if available | Bounded retries only for recoverable retcodes |
 | Margin | Reduce free margin in demo/tester | OrderCalcMargin/OrderCheck prevents entry |
 | Netting | Existing unrelated position on EURUSD | New entry rejected; unrelated position untouched |
